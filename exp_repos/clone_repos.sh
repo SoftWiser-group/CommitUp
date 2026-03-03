@@ -1,0 +1,15 @@
+git clone https://github.com/apache/commons-lang.git
+git clone https://github.com/dayatang/dddlib.git
+git clone https://github.com/wwadge/bonecp.git
+git clone https://github.com/apache/wicket.git
+git clone https://github.com/spring-projects/spring-security-saml.git
+git clone https://github.com/bitcoinj/bitcoinj.git
+git clone https://github.com/jeremylong/DependencyCheck.git
+git clone https://github.com/apache/curator.git
+git clone https://github.com/datumbox/datumbox-framework.git
+git clone https://github.com/BaseXdb/basex.git
+git clone https://github.com/wildfly/wildfly.git
+git clone https://github.com/watson-developer-cloud/java-sdk.git
+git clone https://github.com/eclipse/jetty.project.git
+git clone https://github.com/mitreid-connect/OpenID-Connect-Java-Spring-Server.git
+git clone https://github.com/openmrs/openmrs-core.git

@@ -1,0 +1,14 @@
+You are an error location extractor tasked to extract which line of which file has an error from the error message.
+My target file is "{{ file_path }}", and the target method is below, You should ONLY focus on errors of the target method in the target file.
+### Target method You should focus on
+{{ target_method }}
+
+### Error Message
+{{ error_message }}
+
+### Response Format
+```markdown
+path/to/file:< line number >
+a.java:11
+...
+```

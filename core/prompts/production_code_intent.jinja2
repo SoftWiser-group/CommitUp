@@ -1,0 +1,88 @@
+You are an expert software engineer.Given the following diff of a Java product code snippet from "{{ file_name }}", please add precise and detailed comments to explain the intention behind each change made.
+The comments should clearly explain what each modification does, why it's necessary, and how it improves or alters the behavior of the original code.
+The comments should provide clarity for someone unfamiliar with the code.
+You should only give me the new version of the code snippet with comments included.
+
+## Code Snippet
+<The lines start with '+' is a new version.>
+{{ code_diff }}
+
+## Commit Message
+<Here is the summary of the commit message of the new version for reference.>
+{{ commit_message }}
+
+## Examples
+>>>>>>>>>>>>>>>>> example <<<<<<<<<<<<<<<<<<<
+#### Given Diff
+@@ -1,15 +1,20 @@
+ public int compareTo(PersonAttribute other) {
+-		int retValue = 0;
+-		retValue = isVoided().compareTo(other.isVoided());
+-		if (retValue == 0)
+-			retValue = OpenmrsUtil.compareWithNullAsLatest(getDateCreated(), other.getDateCreated());
+-		if (retValue == 0)
+-			retValue = getAttributeType().getPersonAttributeTypeId().compareTo(
+-			    other.getAttributeType().getPersonAttributeTypeId());
+-		if (retValue == 0)
+-			retValue = OpenmrsUtil.compareWithNullAsGreatest(getValue(), other.getValue());
+-		if (retValue == 0)
+-			retValue = OpenmrsUtil.compareWithNullAsGreatest(getPersonAttributeId(), other.getPersonAttributeId());
++		int retValue;
++		if ((retValue = OpenmrsUtil.compareWithNullAsGreatest(getAttributeType(), other.getAttributeType())) != 0) {
++			return retValue;
++		}
+ 		
+-		return retValue;
++		if ((retValue = isVoided().compareTo(other.isVoided())) != 0) {
++			return retValue;
++		}
++		
++		if ((retValue = OpenmrsUtil.compareWithNullAsLatest(getDateCreated(), other.getDateCreated())) != 0) {
++			return retValue;
++		}
++		
++		if ((retValue = OpenmrsUtil.compareWithNullAsGreatest(getValue(), other.getValue())) != 0) {
++			return retValue;
++		}
++
++		return OpenmrsUtil.compareWithNullAsGreatest(getPersonAttributeId(), other.getPersonAttributeId());
+ 	}
+ 	
+#### Return code with comments
+```java
+// Compares this PersonAttribute object with another for ordering.
+public int compareTo(PersonAttribute other) {
+    int retValue;
+    
+    // First compare the attribute type of both PersonAttributes. 
+    // If the comparison is non-zero, return the result immediately.
+    if ((retValue = OpenmrsUtil.compareWithNullAsGreatest(getAttributeType(), other.getAttributeType())) != 0) {
+        return retValue;
+    }
+    
+    // Compare the voided status. If different, return the result.
+    if ((retValue = isVoided().compareTo(other.isVoided())) != 0) {
+        return retValue;
+    }
+    
+    // Compare the creation date of the PersonAttributes. If different, return the result.
+    if ((retValue = OpenmrsUtil.compareWithNullAsLatest(getDateCreated(), other.getDateCreated())) != 0) {
+        return retValue;
+    }
+    
+    // Compare the value of the PersonAttributes. If different, return the result.
+    if ((retValue = OpenmrsUtil.compareWithNullAsGreatest(getValue(), other.getValue())) != 0) {
+        return retValue;
+    }
+    
+    // Finally, compare the PersonAttributeId. Return the result if different.
+    return OpenmrsUtil.compareWithNullAsGreatest(getPersonAttributeId(), other.getPersonAttributeId());
+}
+```
+>>>>>>>>>>>>>>>>> example <<<<<<<<<<<<<<<<<<<
+
+### Response Format
+```java
+<new_product_code_with_comments>
+```
+"""

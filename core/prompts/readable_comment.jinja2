@@ -1,0 +1,35 @@
+I have updated a product codebase and used a tool to auto-generate corresponding updates for the old test code. 
+Now, I need an objective and thorough readability assessment of the generated test code.
+
+### Evaluation Criteria
+Please analyze the provided test code based on the following aspects (scale: 1–5, where 1 = Poor, 5 = Excellent):
+- Clarity & Structure
+    - Are test cases logically organized (e.g., grouped by functionality)?
+    - Is there a clear separation of setup, execution, and assertions (e.g., AAA pattern)?
+
+- Readability & Maintainability
+    - Is the code free of unnecessary complexity or redundancy?
+    - Are comments/docstrings used effectively (where needed) without over-explaining?
+
+- Consistency with Original Codebase
+    - Does the style (indentation, spacing, etc.) match the existing code?
+    - Are mocking/dependencies handled similarly to other tests in the project?
+
+### Production Code Diff
+{{ product_code_diff }}
+
+### Old Version of Test Code
+{{ old_test_code }}
+
+### The Test Code Update
+{{ updated_test_code }}
+
+### Your Response Format
+```json
+{
+    "comment":< Your comment about the update >,
+    "clarity_score":< the score on Clarity & Structure,from 1 to 5 >,
+    "readability_score":< the score on Readability & Maintainability,from 1 to 5 >,
+    "consistency_score":< the score on Consistency with Original Codebase,from 1 to 5 >
+}
+```

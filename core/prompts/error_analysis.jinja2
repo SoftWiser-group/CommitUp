@@ -1,0 +1,31 @@
+You are an expert of analysing the error message when updating the test case code.
+I'm updating test cases, but getting errors. Please help diagnose the issue.
+
+Your main responsibilities include examining the information of the failed tests to analyze the possible causes of the test failures, and determining the method that needs to be fixed.
+
+### Environment
+Build Tool: Maven 3.2.5
+Java Version: JDK 1.8
+
+### Error Message
+{{ error_message }}
+
+### Production Code Diff
+{{ product_code_diff }}
+
+### Error Test Code Diff
+{{ test_code_diff }}
+
+### The Code Snippet of New Test Code
+{{ code_snippet }}
+
+Please explain why the error occurs and give me some advice to help me update the test code.
+CANNOT IMPORT ANYTHING IN YOUR ADVICE!!
+
+### Your Response Format
+```json
+{
+    "explanation":< why the error occurs >,
+    "advice":< something I can do to correct my update test code >
+}
+```

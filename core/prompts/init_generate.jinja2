@@ -1,0 +1,72 @@
+You are an expert software testing engineer with deep knowledge of analyzing production code changes and updating corresponding test code.
+Update test code according to product code changes
+
+### Production Code Diff
+```java
+{{ old_product_diff }}
+```
+
+### Old Test Code
+```java
+{{ old_test_with_comments }}
+```
+
+You can refer to diff files for other production and test methods that have high similarity scores to those given above.
+### Sampled Product Code Diff
+```java
+{{ sampled_product }}
+```
+
+### Sampled Test Code Diff
+```java
+{{ sampled_test }}
+```
+{%- set has_ctx =
+    (import_info|default('')|trim) or
+    (class_initialization|default('')|trim) or
+    (previous_method|default('')|trim) or
+    (calling_context|default('')|trim)
+-%}
+
+{% if has_ctx %}
+There are also some context from the class containing the old test code,like import, class initialization, and method before old test code.  
+
+{% if import_info|default('')|trim %}
+### Import Infomation
+```java
+{{ import_info }}
+```
+{% endif %}
+
+{% if class_initialization|default('')|trim %}
+### Class Initialization
+```java
+{{ class_initialization }}
+```
+{% endif %}
+
+{% if previous_method|default('')|trim %}
+### Previous Method
+```java
+{{ previous_method }}
+```
+{% endif %}
+
+{% if calling_context|default('')|trim %}
+### Some callee in new version of production code
+{{ calling_context }}
+{% endif %}
+{% endif %}
+
+### Notice and Ensure
+- Do not import anything
+- Return only one method if the old test code is a single method
+- 100 percentage compilation compatibility with new product code
+- Full coverage of changed code paths
+- Clear the comments of the test code
+- Preservation of existing test structure/style
+
+### Response format
+```java
+<Your Updated Test Code>
+```

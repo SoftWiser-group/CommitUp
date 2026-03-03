@@ -1,0 +1,37 @@
+## Task
+Given paired production code and corresponding unit test code, along with an updated version of production code with change annotations:
+- Add explanatory comments to existing unit test code
+- Analyze required test updates based on production code changes, inserting modification suggestions as comments
+
+## Product Code
+{{ old_product }}
+
+## Updated Product Code With Comments
+{{ new_product }}
+
+## Test Code
+{{ old_test }}
+
+## Comment Format
+- Use // NOTE: for explanatory comments clarifying existing test logic
+- Use // SUGGESTION: for modification recommendations related to code updates
+
+## Annotation Types
+// NOTE: [Brief explanation of test purpose/scope]  
+// SUGGESTION: Update [specific test component] because [reason]
+Placement Rules: Insert comments immediately above relevant test blocks/methods/assertions; 
+If you DO NOT HAVE SUGGESTIONS, DO NOT ASSERT // SUGGESTION.
+
+## Analysis Should Focus on
+- Identify affected test cases from production code changes
+- Specify required modifications to:
+• Test assertions
+• Mock data/objects
+• Parameterization
+• Error handling expectations
+• Cross-reference updated production code comments
+
+## Response Format
+```java
+<old_test_code_with_comments>
+```
