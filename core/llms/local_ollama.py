@@ -3,11 +3,16 @@ from core.llms.base_model import BaseLLM
 
 
 def call_ollama(model_name, messages, *, temperature, top_p, max_tokens):
+    if model_name == "qwen3:latest":
+        messages = [dict(message) for message in messages]
+        if messages and messages[-1].get("role") == "user":
+            messages[-1]["content"] += "\n/no_think"
+    kwargs = {"think": False} if model_name == "qwen3:latest" else {}
     resp = ollama.chat(model_name, messages=messages, options={
         "temperature": temperature,
         "top_p": top_p,
-        "max_tokens": max_tokens
-    })
+        "num_predict": max_tokens
+    }, **kwargs)
     return resp['message']['content']
 
 
@@ -28,6 +33,10 @@ class Ollama(BaseLLM):
 class QwenCoder25_7b(Ollama):
     def __init__(self, *args, **kwargs):
         super().__init__(model='qwen2.5-coder:latest', *args, **kwargs)
+
+class Qwen3_8b(Ollama):
+    def __init__(self, *args, **kwargs):
+        super().__init__(model='qwen3:latest', *args, **kwargs)
 
 if __name__ == '__main__':
     model_ = QwenCoder25_7b(temperature=0,debug_mode=True)

@@ -14,7 +14,7 @@ def get_all_callmap(b):
     commit=b["commit"]
     instance_id=b["instance_id"]
     os.chdir(Path(__file__).parent)
-    if os.path.exists(f"calling_map/dot/{instance_id}.dot"):
+    if os.path.exists(f"calling_map/dot/{instance_id}.dot") and os.path.exists(f"calling_map/json/{instance_id}.json"):
         return
     os.chdir("/".join([JAVA_REPO_PATH, repo]))
     command = "git reset --hard"

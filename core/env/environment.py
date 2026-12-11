@@ -1,10 +1,14 @@
 import csv
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import subprocess
+import signal
 from tqdm import trange
 import xml.etree.ElementTree as ET
+from core.utils.maven_diagnostics import compiler_diagnostics, retry_unforked_diagnostics
 from xml.dom import minidom
 
 from codebleu import calc_codebleu
@@ -12,6 +16,29 @@ from lxml import html
 from dotenv import load_dotenv
 load_dotenv()
 JAVA_REPO_PATH = os.getenv("JAVA_REPO_PATH")
+
+
+def run_candidate_test(command, timeout):
+    """Bound the entire Maven process group, including forked test JVMs."""
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, errors='replace', start_new_session=True)
+    try:
+        output, _ = process.communicate(timeout=timeout)
+        return subprocess.CompletedProcess(command, process.returncode, output), False
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        output, _ = process.communicate()
+        return subprocess.CompletedProcess(command, process.returncode, output), True
+    except BaseException:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.communicate()
+        raise
 
 class Environment:
     root = os.getcwd()
@@ -49,6 +76,7 @@ class Environment:
         self.test_info = None
 
         self.generate_coverage=None
+        self.reference_match = None
 
     def set(self, project, commit, product_info, test_info,
             module_product, module_test, package_product, package_test, class_product, class_test,
@@ -101,26 +129,20 @@ class Environment:
         os.chdir(self.root)
 
     def switch(self):
-        os.chdir("/".join([self.environment, self.project]))
-        command = "git reset --hard"
-        op = os.popen(command)
-        op.close()
+        self._checkout(self.commit)
 
-        command = "git checkout -f " + self.commit
-        op = os.popen(command)
-        op.close()
-        os.chdir(self.root)
+    def _checkout(self, revision):
+        if not re.fullmatch(r'[0-9a-fA-F]{40}\^?', revision):
+            raise ValueError('Subject revision must be a full commit hash, optionally followed by ^')
+        for command in (['git', 'reset', '--hard'], ['git', 'checkout', '-f', revision]):
+            result = subprocess.run(command, cwd=Path(self.environment) / self.project,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True, errors='replace', check=False)
+            if result.returncode:
+                raise RuntimeError(f'Subject checkout failed (exit {result.returncode}): {result.stdout[-4000:]}')
     
     def switch_old(self):
-        os.chdir("/".join([self.environment, self.project]))
-        command = "git reset --hard"
-        op = os.popen(command)
-        op.close()
-
-        command = "git checkout -f " + self.commit + '^'
-        op = os.popen(command)
-        op.close()
-        os.chdir(self.root)
+        self._checkout(self.commit + '^')
 
     def add_jacoco_for_maven(self,pom_path):
         try:
@@ -183,7 +205,29 @@ class Environment:
         test_file_path="/".join([self.environment,self.project,self.source_class_test])
         with open(test_file_path,'r') as f:
             code_test=f.read()
-        code_test=code_test.replace(self.test_info["new_code"],generate_test)
+        # Python reads source files with universal newlines, whereas some
+        # benchmark entries retain CRLF or CR line endings in JSON.
+        reference = self.test_info["new_code"].replace('\r\n', '\n').replace('\r', '\n')
+        count = code_test.count(reference) if reference else 0
+        if not reference or count > 1:
+            raise ValueError('Expected the target reference test exactly once before replacing it')
+        if count == 1:
+            code_test = code_test.replace(reference, generate_test, 1)
+            self.reference_match = {'mode': 'exact', 'reference_mismatch': False}
+        else:
+            from core.env.method_locator import locate_test_method
+            try:
+                start, end = locate_test_method(code_test, reference, self.class_test)
+            except ValueError as exc:
+                raise ValueError('Expected the target reference test exactly once before replacing it; '
+                                 f'could not locate a unique test method: {exc}') from exc
+            actual = code_test[start:end]
+            self.reference_match = {
+                'mode': 'unique_test_signature', 'reference_mismatch': True,
+                'reference_sha256': hashlib.sha256(reference.encode('utf-8')).hexdigest(),
+                'source_method_sha256': hashlib.sha256(actual.encode('utf-8')).hexdigest(),
+            }
+            code_test = code_test[:start] + generate_test + code_test[end:]
         with open(test_file_path,'w') as f:
             f.write(code_test)
     
@@ -208,22 +252,22 @@ class Environment:
             self.generate_coverage = 0.0
             os.chdir("/".join([self.environment, self.project]))
             self.console.printb("get init test result")
-            op = os.popen("mvn clean")
-            op.close()
-
-            op = os.popen("mvn test -DfailIfNoTests=false -Dtest=" + "/".join([self.package_test, self.class_test]))
-            result = op.read()
-            op.close()
+            clean = subprocess.run(['mvn', 'clean'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   text=True, errors='replace', check=False)
+            if clean.returncode:
+                raise RuntimeError(f'Maven clean failed (exit {clean.returncode}): {clean.stdout[-4000:]}')
+            build = subprocess.run(['mvn', 'test', '-DfailIfNoTests=false', '-Dtest=' + '/'.join([self.package_test, self.class_test])],
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', check=False)
+            result = build.stdout
 
             # compile error
             if not os.path.exists(self.target_class_test):
+                if not re.search(r'COMPILATION ERROR|Compilation failure', result, re.IGNORECASE):
+                    raise RuntimeError(f'Maven failed before compiling the target test (exit {build.returncode}): {result[-4000:]}')
                 state = 0
                 description = "compile error"
                 # collect the compile error messages, parse the compile error messages from the java compiler output
-                error_list = re.findall('\[ERROR] (.*\n(?: +.*\n)*)', result)
-                message = ""
-                for e in error_list:
-                    message += e
+                message = compiler_diagnostics(result)
             # compile success
             else:
                 # read the unit test result, collect the unit test messages
@@ -238,6 +282,12 @@ class Environment:
                     message = report
                 # unit test success
                 else:
+                    if build.returncode:
+                        raise RuntimeError(f'Maven failed despite a non-failing target report (exit {build.returncode}): {result[-4000:]}')
+                    executed = re.search(r'Tests run:\s*(\d+)', report)
+                    skipped = re.search(r'Skipped:\s*(\d+)', report)
+                    if not executed or int(executed.group(1)) == 0 or (skipped and int(skipped.group(1)) >= int(executed.group(1))):
+                        raise RuntimeError('Target test report has no executed, non-skipped tests')
                     # read the coverage test result, collect the coverage messages
                     coverage_file = open(self.cover_jacoco, mode="r", encoding="utf-8")
                     coverage_csv = csv.reader(coverage_file)
@@ -270,35 +320,47 @@ class Environment:
                         state = 3
                         description = "pass, coverage：" + str(coverage)
                         message = ""
-            os.chdir(self.root)
             self.console.printb(f"Get Initial State: {state}, Initial Coverage: {self.coverage}")
             return state, description, message
         except Exception as e:
             print(e)
-            return 0,"","error"
+            return 0, "initial validation error", str(e)
+        finally:
+            os.chdir(self.root)
 
     def test(self):
         self.generate_coverage=0.0
         os.chdir("/".join([self.environment, self.project]))
-        self.console.printb("test update testcase")
-        op = os.popen("mvn clean")
-        op.close()
+        try:
+            return self._test_in_project()
+        finally:
+            os.chdir(self.root)
 
-        op = os.popen("mvn test -DfailIfNoTests=false -Dtest=" + "/".join([self.package_test, self.class_test]))
-        result = op.read()
-        op.close()
+    def _test_in_project(self):
+        self.console.printb("test update testcase")
+        clean = subprocess.run(['mvn', 'clean'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, errors='replace', check=False)
+        if clean.returncode:
+            raise RuntimeError(f'Maven clean failed (exit {clean.returncode}): {clean.stdout[-4000:]}')
+        timeout = int(os.getenv('COMMITUP_CANDIDATE_TIMEOUT', '120'))
+        if timeout <= 0:
+            raise ValueError('COMMITUP_CANDIDATE_TIMEOUT must be positive')
+        build, timed_out = run_candidate_test(
+            ['mvn', 'test', '-DfailIfNoTests=false', '-Dtest=' + '/'.join([self.package_test, self.class_test])], timeout)
+        if timed_out:
+            message = f'Candidate test execution timed out after {timeout} seconds; inspect loops and waiting for shared state.'
+            self.console.printb(f'Update Got Unit Test Timeout: {message}')
+            return 1, 'unit test timeout', message
+        result = build.stdout
 
         # compile error
         if not os.path.exists(self.target_class_test):
+            if not re.search(r'COMPILATION ERROR|Compilation failure', result, re.IGNORECASE):
+                raise RuntimeError(f'Maven failed before compiling the target test (exit {build.returncode}): {result[-4000:]}')
             state = 0
             description = "compile error"
             # collect the compile error messages, parse the compile error messages from the java compiler output
-            error_list = re.findall('\[ERROR] (.*\n(?: +.*\n)*)', result)
-            message = ""
-            for e in error_list:
-                if "-> [Help 1]" in e:
-                    break
-                message += f"[ERROR] {e}"
+            message = retry_unforked_diagnostics(result, Path.cwd(), '/'.join([self.package_test, self.class_test]))
             self.console.printb(f"Update Got Compile Error:\n{message}")
         # compile success
         else:
@@ -315,6 +377,12 @@ class Environment:
                 self.console.printb(f"Update Got Unit Test Failure:\n{message}")
             # unit test success
             else:
+                if build.returncode:
+                    raise RuntimeError(f'Maven failed despite a non-failing target report (exit {build.returncode}): {result[-4000:]}')
+                executed = re.search(r'Tests run:\s*(\d+)', report)
+                skipped = re.search(r'Skipped:\s*(\d+)', report)
+                if not executed or int(executed.group(1)) == 0 or (skipped and int(skipped.group(1)) >= int(executed.group(1))):
+                    raise RuntimeError('Target test report has no executed, non-skipped tests')
                 # read the coverage test result, collect the coverage messages
                 coverage_file = open(self.cover_jacoco, mode="r", encoding="utf-8")
                 coverage_csv = csv.reader(coverage_file)
@@ -349,8 +417,6 @@ class Environment:
                     description = "pass, coverage：" + str(coverage)
                     message = ""
                     self.console.printb(f"Update Success with coverage :{coverage}")
-        os.chdir(self.root)
-
         return state, description, message
 
     def get_codeBLEU(self,generate_test):

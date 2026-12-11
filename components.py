@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 import json
+import warnings
 from core.llms.llm_factory import LLMFactory,LLMConfig
 from main import JAVA_REPO_PATH
 
@@ -41,7 +42,8 @@ def get_test_context(
     imports=extract_imports_from_java_file(test_filename)
     initialization=extract_initialization(test_filename)
     method_name=extract_method_name_from_source(test_code)
-    previous_method_name,previous_method=get_previous_method(test_filename,method_name)
+    previous = get_previous_method(test_filename,method_name)
+    previous_method = previous[1] if previous is not None else ''
     return imports,initialization,previous_method
 
 def get_calling_context(
@@ -51,8 +53,13 @@ def get_calling_context(
     from core.agents.calling_context.get_calling_map import get_all_callmap
     from core.agents.test_context.get_test_context import extract_method_name_from_source,get_method_start_end_lines
     from core.agents.calling_context.calling_method_choose import Calling_method_choose_agent
-    get_all_callmap(case)
-    os.chdir(Path(__file__).parent)
+    try:
+        get_all_callmap(case)
+    except FileNotFoundError as exc:
+        warnings.warn(f'Calling context unavailable for {case["instance_id"]}: {exc}', RuntimeWarning)
+        return ''
+    finally:
+        os.chdir(Path(__file__).parent)
     with open(f"core/agents/calling_context/calling_map/json/{case['instance_id']}.json",'r') as fo:
         callmap=json.load(fo)
     function_name=extract_method_name_from_source(case["product_info"]["new_code"])
@@ -105,9 +112,24 @@ def retrieve(case):
     os.environ["TOKENIZERS_PARALLELISM"] = "false"
     from FlagEmbedding import FlagLLMReranker
     from main import RERANKER_PATH
+    import torch
 
-    reranker = FlagLLMReranker(RERANKER_PATH,use_fp16=True)
-    with open('core/rag/database.json','r') as f:
+    device = os.getenv("RERANKER_DEVICE")
+    if not device and torch.cuda.is_available():
+        capability = torch.cuda.get_device_capability(0)
+        architecture = f"sm_{capability[0]}{capability[1]}"
+        supported = any(
+            arch.startswith("sm_") and arch[3:].isdigit()
+            and int(arch[3:]) // 10 == capability[0]
+            and int(arch[3:]) % 10 <= capability[1]
+            for arch in torch.cuda.get_arch_list()
+        )
+        if not supported:
+            print(f"PyTorch does not support {architecture}; using CPU for reranking.")
+            device = "cpu"
+    reranker = FlagLLMReranker(RERANKER_PATH, use_fp16=device != "cpu", devices=device)
+    database_path = Path(os.getenv('COMMITUP_RAG_DATABASE', 'core/rag/database.json'))
+    with database_path.open(encoding='utf-8') as f:
         db=json.load(f)
     product_code_diff = generate_full_diff(case["product_info"]["old_code"],case["product_info"]["new_code"])
     retrieved_product_diff,retrieved_test_diff=retrieve_best_pair(product_code_diff,db,reranker)
@@ -152,6 +174,7 @@ def generate_with_feedback(
     class_initialization,
     previous_method,
     calling_context,
+    semantic_plan=None,
 ):
     from main import JAVA_REPO_PATH
     from core.agents.update.generate_with_comments_and_reflection import Generate_with_comments_and_reflection
@@ -185,6 +208,7 @@ def generate_with_feedback(
         environment=environment,
         generate_llm=LLMFactory.create(generate_llm_config),
         llm_config=generate_llm_config,
+        semantic_plan=semantic_plan,
     )
     new_test,state,coverage=generate_with_comments_and_reflection_agent.generate()
     return new_test,state,coverage

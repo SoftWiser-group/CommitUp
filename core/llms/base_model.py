@@ -167,11 +167,12 @@ class BaseLLM:
         try:
             if r == "Inputs tokens out of max length":
                 raise Exception('Inputs tokens out of max length')
-            java_pattern = r'```java(.*?)```'
-            match = re.search(java_pattern, r, re.DOTALL)
-            
-            if match:
-                content = match.group(1).strip()
+            # A model may echo an example fence before its real code, including
+            # nested opening fences. Look ahead so each opening is considered.
+            matches = list(re.finditer(r'(?=```java(?![\w])[ \t]*(?:\r?\n)?(.*?)```)', r, re.DOTALL | re.IGNORECASE))
+            if matches:
+                candidates = [match.group(1).strip() for match in matches]
+                content = next((item for item in candidates if '@Test' in item), candidates[0])
                 if drop_newline_symbol:
                     content = ' '.join(content.split())
                     return content, None

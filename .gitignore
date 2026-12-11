@@ -13,5 +13,8 @@ wheels/
 
 .env
 run_logs/
+models/
+exp_repos/dddlib/
+core/agents/calling_context/calling_map/
 .DS_Store
 *.zip

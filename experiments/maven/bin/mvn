@@ -1,0 +1,96 @@
+#!/bin/sh
+set -e
+export JAVA_HOME="${COMMITUP_JAVA8_HOME:-/mnt/data1/ljh/.sdkman/candidates/java/8.0.472-sem}"
+python3 - <<'PY'
+from pathlib import Path
+p = Path('pom.xml')
+if p.exists() and Path('src/test/java/org/basex/test/util/ItemListTest.java').exists():
+    # This historical revision disables every test unconditionally in Surefire.
+    import subprocess
+    rev = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True, check=False).stdout.strip()
+    if rev == 'ae7bbc6d0228b9f64cc30c7f2bbb4a18531d07c3':
+        text = p.read_text()
+        p.write_text(text.replace('<skipTests>true</skipTests>', '<skipTests>false</skipTests>'))
+if p.exists() and Path('dddlib-domain/pom.xml').exists():
+    import re
+    text = p.read_text()
+    text = re.sub(r'<module>(?!dddlib-domain<|dddlib-utils<)[^<]+</module>', '', text)
+    text = text.replace('<groupId>javax.persistence</groupId>', '<groupId>org.hibernate.javax.persistence</groupId>').replace('<artifactId>persistence-api</artifactId>', '<artifactId>hibernate-jpa-2.1-api</artifactId>').replace('<artifactId>hibernate-jpa-2.1-api</artifactId>\n                <version>2.1</version>', '<artifactId>hibernate-jpa-2.1-api</artifactId>\n                <version>1.0.0.Final</version>')
+    p.write_text(text)
+    domain = Path('dddlib-domain/pom.xml')
+    text = domain.read_text().replace('<groupId>javax.persistence</groupId>', '<groupId>org.hibernate.javax.persistence</groupId>').replace('<artifactId>persistence-api</artifactId>', '<artifactId>hibernate-jpa-2.1-api</artifactId>')
+    domain.write_text(text)
+if p.exists():
+    text = p.read_text()
+    if '<artifactId>datumbox-framework</artifactId>' in text:
+        # Preserve the JaCoCo agent when Surefire sets its own memory limit.
+        text = text.replace('<argLine>-Xmx512M</argLine>', '<argLine>@{argLine} -Xmx512M</argLine>')
+        p.write_text(text)
+    if '<artifactId>bonecp-parent</artifactId>' in text:
+        child = Path('bonecp/pom.xml')
+        if child.exists():
+            child_text = child.read_text()
+            if '<artifactId>maven-surefire-plugin</artifactId>' not in child_text:
+                child_text = child_text.replace('<plugins>', '<plugins>\n<plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>2.12.4</version></plugin>', 1)
+                child.write_text(child_text)
+    # Do not inject ${argLine} into OpenMRS's <properties><argLine>: that
+    # creates a self-referential Maven property and breaks model interpolation.
+
+# The historical CmdTest.grant assumes that a database exists even though its
+# fixture does not create one. Supply that precondition in the unrelated test;
+# its existing @After cleanup removes NAME. Keep the target export test intact.
+cmd_test = Path('src/test/java/org/basex/test/server/CmdTest.java')
+if cmd_test.exists():
+    import subprocess
+    rev = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True, check=False).stdout.strip()
+    if rev == 'e95cd2377115b14938f455692173b1e3b9f8a44e':
+        text = cmd_test.read_text()
+        before = '  public final void grant() {\n    ok(new CreateUser(NAME2, "test"));'
+        after = '  public final void grant() {\n    ok(new CreateDB(NAME));\n    ok(new CreateUser(NAME2, "test"));'
+        if text.count(before) == 1:
+            cmd_test.write_text(text.replace(before, after, 1))
+        elif text.count(after) != 1:
+            raise SystemExit('Cannot apply the BaseX case 186 grant fixture safely')
+PY
+if [ -d src/main/java/org/apache/commons/lang3 ]; then
+    set -- "$@" -Drat.skip=true
+fi
+if [ -f basex-core/src/main/javacc/regex.jj ] && [ "$(git rev-parse HEAD 2>/dev/null)" = b046fc031c75164c4c81a9a35375413edc3e9ccb ]; then
+    # This revision's checked-in parser and grammar disagree; preserve the
+    # checked-in source instead of regenerating it from the older grammar.
+    set -- "$@" -DsourceDirectory=/nonexistent/commitup-disabled-javacc
+fi
+for task_arg in "$@"; do
+    case "$task_arg" in
+        -Dtest=*)
+            test_path=${task_arg#-Dtest=}
+            case "$test_path" in
+                org/basex/http/restxq/*)
+                    # Some historical BaseX API trees contain unrelated XQJ
+                    # tests whose external API dependency is unavailable.
+                    python3 - <<'PY'
+from pathlib import Path
+p = Path('basex-api/pom.xml')
+if p.exists():
+    text = p.read_text()
+    marker = '<useIncrementalCompilation>false</useIncrementalCompilation>'
+    exclusion = '<testExcludes><testExclude>net/xqj/**</testExclude></testExcludes>'
+    if marker in text and exclusion not in text:
+        p.write_text(text.replace(marker, marker + exclusion, 1))
+PY
+                    ;;
+            esac
+            for subject_module in basex-core basex-api openid-connect-common patching saml2-core jetty-util bonecp api web dependency-check-utils; do
+                if [ -f "$subject_module/src/test/java/${test_path}.java" ]; then
+                    set -- "$@" -pl "$subject_module" -am
+                    if [ "$subject_module" = patching ]; then
+                        set -- "$@" -Dcheckstyle.skip=true
+                    fi
+                    break
+                fi
+            done
+            ;;
+    esac
+done
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+exec /usr/bin/mvn -s "$script_dir/../settings.xml" -B -ntp -nsu -Dmaven.wagon.rto=30000 "$@"

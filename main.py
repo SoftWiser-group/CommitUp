@@ -2,7 +2,7 @@ import json
 import time
 from pathlib import Path
 from uuid import uuid4 as uuid
-from argparse import ArgumentParser
+from argparse import ArgumentParser, BooleanOptionalAction
 from dotenv import load_dotenv
 import os
 from core.llms.llm_factory import SupportLLM,LLMConfig,LLMFactory
@@ -17,7 +17,9 @@ def parse_args():
     parser = ArgumentParser()
     parser.add_argument('-m',"--model",required=True,choices=SupportLLM.values())
     parser.add_argument('-t',"--temperature",default=0,type=float)
-    parser.add_argument('--debug',default=True,type=bool)
+    parser.add_argument('--debug', action=BooleanOptionalAction, default=True)
+    parser.add_argument('--semantic-alignment', action='store_true', help='Enable experimental semantic planning and assertion guard')
+    parser.add_argument('--output-dir', type=Path, help='Write this invocation to a new, explicit output directory')
 
     parser.add_argument('-si','--start-index',default=0,type=int)
     parser.add_argument('-ei','--end-index',default=None,type=int)
@@ -35,13 +37,30 @@ def load_args(args: ArgumentParser):
 
     return llm_config, start_index, end_index, benchmark
 
+
+def require_valid_initial_test(result):
+    state, description, message = result
+    if state != 3:
+        raise RuntimeError(f'Initial validation failed (state {state}): {description}: {message}')
+
+
+def get_commit_summary(case):
+    return case.get('summary_commit') or 'Not provided.'
+
+
+def semantic_plan_failure_info(error):
+    """Represent an exhausted semantic plan as a method failure, not a crash."""
+    return {
+        "new_test": None, "state": -2, "line_coverage": None,
+        "semantic_alignment": True, "failure_reason": "semantic_plan_invalid",
+        "failure_detail": str(error), "reference_test_match": None,
+    }
+
 def main():
     args = parse_args()
     llm_config, start_index, end_index, benchmark=load_args(args)
-    if args.debug:
-        debug_out_dir = Path(__file__).parent / 'run_logs' / f"benchmark__{uuid()}"
-        if not debug_out_dir.exists():
-            debug_out_dir.mkdir(parents=True)
+    debug_out_dir = args.output_dir.resolve() if args.output_dir else Path(__file__).parent / 'run_logs' / f"benchmark__{uuid()}"
+    debug_out_dir.mkdir(parents=True)
 
     all_codebleu=[]
     for case_offset,case in enumerate(benchmark[start_index:end_index]):
@@ -50,7 +69,8 @@ def main():
         project=case["project"]
         repo=case["repo"]
         commit=case["commit"]
-        summary_commit=case["summary_commit"]
+        # Most benchmark records do not contain a generated summary.
+        summary_commit=get_commit_summary(case)
 
         product_info=case["product_info"]
         test_info=case["test_info"]
@@ -66,9 +86,9 @@ def main():
         unit=case["unit"]
         cover=case["cover"]
 
+        BoxedconsoleConfigs.out_dir=debug_out_dir / f"{case_index}__{instance_id}"
+        BoxedconsoleConfigs.out_dir.mkdir(parents=True)
         if args.debug:
-            BoxedconsoleConfigs.out_dir=debug_out_dir / f"{case_index}__{instance_id}"
-            BoxedconsoleConfigs.out_dir.mkdir(parents=True)
             print('='*100)
             print("Index        :",f"{case_index}__{instance_id}")
             print("Repo Commit  :",commit)
@@ -83,7 +103,7 @@ def main():
         environment=set_test_environment(case,console_box)
         environment.switch()
         environment.configure()
-        environment.get_init_test_res()
+        require_valid_initial_test(environment.get_init_test_res())
         case["init_coverage"]= environment.coverage
         print(f"The init coverage is {environment.coverage}")
 
@@ -105,7 +125,7 @@ def main():
         test_filename=test_info["filename"]
         imports,initialization,previous_method=get_test_context(
             test_filename=f"{JAVA_REPO_PATH}/{repo}/{test_filename}",
-            test_code=test_code_with_comments
+            test_code=test_info["old_code"]
         )
 
         from components import retrieve
@@ -113,6 +133,30 @@ def main():
         console_box.printb(f"Find Similar Co-evolution Pair:\nProduction Diff:\n{sample_product_diff}\nTest Diff:\n{sample_test_diff}\n")
     
         from components import generate_with_feedback
+        semantic_plan = None
+        if args.semantic_alignment:
+            from core.semantic_alignment.pipeline import create_plan, SemanticPlanError
+            from core.semantic_alignment.api_context import referenced_field_source, related_public_method_source, dependency_implementation_source
+            import javalang
+            try:
+                production_file = Path(JAVA_REPO_PATH) / repo / production_filename
+                production_context = (referenced_field_source(product_info['new_code'], production_file) + '\n' +
+                                      related_public_method_source(test_info['old_code'], production_file) + '\n' +
+                                      dependency_implementation_source(product_info['new_code'], production_file))
+            except (OSError, ValueError, IndexError, javalang.parser.JavaSyntaxError, javalang.tokenizer.LexerError):
+                production_context = ''
+            try:
+                semantic_plan = create_plan(case, LLMFactory.create(llm_config),
+                                            test_setup=initialization, production_context=production_context)
+            except SemanticPlanError as exc:
+                # This is a method outcome, not an infrastructure error. Keep
+                # it in the denominator and retain the full interaction log.
+                case["generate_info"] = semantic_plan_failure_info(exc)
+                with open(f"{debug_out_dir}/{case_index}__{instance_id}/result.json", 'w') as result_file:
+                    json.dump(case, result_file, indent=2)
+                continue
+            (BoxedconsoleConfigs.out_dir / 'semantic_plan.json').write_text(
+                semantic_plan.model_dump_json(indent=2), encoding='utf-8')
         new_test,state,coverage=generate_with_feedback(
             case=case,
             environment=environment,
@@ -125,6 +169,7 @@ def main():
             class_initialization=initialization,
             previous_method=previous_method,
             calling_context=calling_context,
+            semantic_plan=semantic_plan,
         )
         console_box.printb(f"New Test Code :\n{new_test}\n")
         
@@ -133,6 +178,8 @@ def main():
             generate_info["new_test"]=new_test
             generate_info["state"]=state
             generate_info["line_coverage"]=coverage
+            generate_info["semantic_alignment"]=args.semantic_alignment
+            generate_info["reference_test_match"]=environment.reference_match
             case["generate_info"]=generate_info
             json.dump(case,result_file,indent=2)
 

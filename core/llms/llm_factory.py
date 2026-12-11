@@ -9,6 +9,9 @@ class SupportLLM(Enum):
     Deepseek = 'deepseek-chat'
     Qwen = 'qwen7b'
     Qwen_ollama = 'qwen7b-ollama'
+    Qwen3_ollama = 'qwen3-8b-ollama'
+    InferenceDeepseekV41Flash1017 = 'deepseek-v4.1-flash-1017'
+    OfficialDeepseekFlash = 'deepseek-flash'
 
     @classmethod
     def values(cls):
@@ -46,6 +49,15 @@ class LLMFactory:
         elif config.llm == SupportLLM.Qwen_ollama:
             from core.llms.local_ollama import QwenCoder25_7b
             create_model = QwenCoder25_7b
+        elif config.llm == SupportLLM.Qwen3_ollama:
+            from core.llms.local_ollama import Qwen3_8b
+            create_model = Qwen3_8b
+        elif config.llm == SupportLLM.InferenceDeepseekV41Flash1017:
+            from core.llms.llm_inference import LLMInference
+            create_model = LLMInference
+        elif config.llm == SupportLLM.OfficialDeepseekFlash:
+            from core.llms.llm_inference import LLMInference
+            create_model = lambda **kwargs: LLMInference(model='deepseek-flash', **kwargs)
         else:
             raise NotImplementedError("Not supported:" + config.llm.name)
         llm = create_model(

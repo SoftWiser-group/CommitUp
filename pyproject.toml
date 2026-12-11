@@ -11,9 +11,20 @@ dependencies = [
     "jinja2>=3.1.6",
     "ollama>=0.6.1",
     "openai>=2.8.1",
+    "pydantic>=2.12,<3",
+    "pydot>=4.0.1",
     "pyjson5>=2.0.0",
     "python-dotenv>=1.2.1",
     "rank-bm25>=0.2.2",
     "requests>=2.32.5",
     "rich>=14.2.0",
+    "torch==2.7.1",
 ]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu118" }
+
+[[tool.uv.index]]
+name = "pytorch-cu118"
+url = "https://download.pytorch.org/whl/cu118"
+explicit = true
